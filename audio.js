@@ -145,7 +145,7 @@ window.BioAudio = window.BIO_HOST_AUDIO || (() => {
       if (adMuted || document.hidden || !ctx || ctx.state !== 'running') return;
       if (paused && kind !== 'ready' && kind !== 'go' && kind !== 'gameover' && kind !== 'revivepop') return;
       // Replace the preceding move's queued pops on a rapid new placement.
-      if (kind === 'place') { synth.cancel('effects'); lastEffect = ctx.currentTime; }
+      if (kind === 'place') { synth.cancel('effects', true); lastEffect = ctx.currentTime; }
       if (kind === 'eat' && ctx.currentTime - lastEffect < .45) return;
       if (kind === 'merge' || kind === 'finish') lastEffect = ctx.currentTime + Math.min(11, count) * .145;
       synth.effect(kind, count);

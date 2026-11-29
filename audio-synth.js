@@ -116,6 +116,7 @@ window.BioSound = (() => {
         nodes.forEach(node => node.disconnect()); voices.delete(entry);
       };
       source.start(time); source.stop(time + duration + .03);
+      return entry;
     }
 
     function tone(freq, time, duration, volume, bus, type = 'sine', attack = .008, endHz = null) {
@@ -437,8 +438,10 @@ window.BioSound = (() => {
       source.loop = true;
       source.loopStart = Math.min(.8, applauseBuffer.duration / 3);
       source.loopEnd = Math.max(source.loopStart + .1, applauseBuffer.duration - .1);
+      // Kept through the next placement: a quick next tap used to silence it
+      // before it began (it starts ~0.7 s after the last pop).
       voice(source, effects, time, duration, [.42, .48, .54][tier], .018,
-        null, duration - .3);
+        null, duration - .3).keep = true;
       // A short chain (3-4) gets the claps alone; the crowd joins from 5.
       if (tier > 0) cheer(time, tier);
     }
@@ -454,7 +457,7 @@ window.BioSound = (() => {
       source.buffer = cheerBuffer;
       filter.type = 'lowpass'; filter.frequency.value = 3200;
       voice(source, effects, time, duration, [.16, .2, .24][tier], .05,
-        filter, duration - .35);
+        filter, duration - .35).keep = true;
     }
 
     // Recording: the owner shouting the game's name (see audio/SOURCES.md).
@@ -468,7 +471,7 @@ window.BioSound = (() => {
       source.buffer = announcerBuffer;
       gain.gain.setValueAtTime(.9, time);
       source.connect(gain); gain.connect(effects);
-      const entry = { source, gain, bus: effects, time };
+      const entry = { source, gain, bus: effects, time, keep: true };
       voices.add(entry);
       source.onended = () => { voices.delete(entry); source.disconnect(); gain.disconnect(); };
       source.start(time);
@@ -572,11 +575,15 @@ window.BioSound = (() => {
       });
     }
 
-    function cancel(busName) {
+    // `soft`: a new placement clears the last move's queued pops but lets
+    // the applause, cheer and BIOCONNECT! call finish. Pause, ads and reset
+    // still stop everything.
+    function cancel(busName, soft = false) {
       const bus = busName === 'music' ? music : busName === 'effects' ? effects : null;
       const now = ctx.currentTime;
       for (const entry of voices) {
         if (bus && entry.bus !== bus) continue;
+        if (soft && entry.keep) continue;
         const param = entry.gain.gain;
         if (entry.time > now) {
           param.cancelScheduledValues(now); param.setValueAtTime(0, now);
