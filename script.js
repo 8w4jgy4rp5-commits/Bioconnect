@@ -373,8 +373,7 @@ const ANIMALS = {
   buffalo: { diet: ['grass', 'sprout'], eatAt: 24, starveAt: 33 },
   // RULES 25: the wolf, bear, lion and tiger get hungry on their old
   // clock again (eatAt is no longer doubled) but still take the doubled
-  // time to starve. Hungry sooner means the animals beside them run
-  // (rules 24) and meals happen; the long stretch between hungry and
+  // time to starve. Hungry sooner means meals happen; the long stretch between hungry and
   // starving is the time the player has to box a meal in or bring the
   // partner, which is what BIG_STAMINA_PCT was for in the first place.
   // sim.js, 300 runs of the casual bot: runs 14 -> 47, meals 7.5 -> 10.8,
@@ -407,17 +406,21 @@ const ANIMALS = {
   // goes for what is right in front of its face (it faces right). See
   // guardMeal. A wolf or bear parked there is a meal, however dear.
   // RULES 25: nothing eats the rung just below its own (the elephant
-  // aside). Two lions make the tiger, so a tiger that eats lions -- or,
-  // since rules 24, scares them off -- tears down the very pair it is
-  // waiting for; the lion and the bear the same. The fox keeps its
+  // aside). Two lions make the tiger, so a tiger that eats lions tears
+  // down the very pair it is waiting for; the lion and the bear the same. The fox keeps its
   // rabbits: they come cheap and often, and they are the first food
   // chain a new player meets.
-  lion: { diet: ['fox', 'deer', 'zebra', 'buffalo', 'wolf'], eatAt: 27, starveAt: stamina(37), guard: 'right' },
+  // RULES 26: the lion and the tiger eat rabbits too (they never did,
+  // by oversight, while the wolf and bear always have). Rabbits are the
+  // commonest food on the board, so the top of the chain starves less.
+  // Rules 24's running away is gone with it: prey that hopped off at the
+  // moment of the bite starved the meat-eaters and made no chains.
+  lion: { diet: ['rabbit', 'fox', 'deer', 'zebra', 'buffalo', 'wolf'], eatAt: 27, starveAt: stamina(37), guard: 'right' },
   // THE TIGER IS SOFT ON GRASS. A hard face and a gentle heart: it would
   // honestly rather have a patch of grass, and `loves` makes grass beside
   // it the first thing it eats, grown or dealt. No grass, and it eats an
   // animal like before. Same hunger clock: it is thrifty, not slower.
-  tiger: { diet: ['grass', 'fox', 'deer', 'zebra', 'buffalo', 'wolf', 'bear'], eatAt: 30, starveAt: stamina(41), loves: 'grass' },
+  tiger: { diet: ['grass', 'rabbit', 'fox', 'deer', 'zebra', 'buffalo', 'wolf', 'bear'], eatAt: 30, starveAt: stamina(41), loves: 'grass' },
 
   // THE ELEPHANT EATS ONLY WHAT YOU BUILT.
   //
@@ -632,7 +635,7 @@ const SLUG = 'ecosystem-puzzle';
 // under different arithmetic is not a record, it is a leftover, so one
 // from an older ruleset is ignored rather than left standing as a target
 // that cannot be compared to anything the player can score now.
-const RULES_VERSION = 25;
+const RULES_VERSION = 26;
 
 // ---------- WHAT A SCORE MEANS ----------
 //
@@ -1524,8 +1527,6 @@ function placeTile(i) {
   if (state.topKind !== topBefore) state.peakCells = state.cells.map(function (c) { return c && Object.assign({}, c); });
   const before = state.score;
   scoreGrowth(grew);
-  const hops = fleeFromDanger([grew.length ? grew[grew.length - 1].at : i]);
-  for (const h of hops) if (h.grew.length) scoreGrowth(h.grew);
   // What the player is told is what the scale actually moved. Late in a
   // run the same chain is worth less, and this is where they see that.
   const gained = displayScore(state.score) - displayScore(before);
@@ -1553,7 +1554,6 @@ function placeTile(i) {
     for (const at of growthClearings(grew, beforeGrowth)) blockerWas[at] = beforeGrowth[at].kind;
     replayChain(grew, before, blockerWas);
   }
-  playHops(hops, grew.length ? chainStepAt(grew.length) + 200 : 120);
   announceFirsts(dealtFirst ? [{ kind: dealtKind }].concat(grew) : grew);
   const giants = grew.filter(function (g) { return g.kind === 'elephant'; }).length;
   if (countRaised(grew) && !giants) writeMet();
@@ -1579,325 +1579,6 @@ function nudgeHand() {
   nudgeTimer = setTimeout(function () {
     el.hand.classList.remove('hand-slot--nudge');
   }, 900);
-}
-
-// ---------- Running away (rules 24) ----------
-// After every merge and chain has settled, an animal in danger hops to
-// a free square: one nobody hungry can reach, and if it can, one beside
-// its own kind, up to FLEE_REACH squares away. Landing beside its own
-// kind merges, and that merge can chain. With nowhere to go it stays and
-// shivers. Two things put an animal in danger:
-//   - a starving mouth beside it is going to take it next turn, or
-//   - a meat-eater that eats it has just arrived beside it (placed from
-//     the hand, or the top of a chain).
-// Meat-eaters themselves never move, so a pair the player is building
-// stays where it was put. The landing square is rolled with gameRandom()
-// so a seeded run replays; the bot replay (?watch) predates the rule and
-// plays without it.
-const FLEE = !window.NO_FLEE && !(typeof location !== 'undefined' && /[?&](?:watch|celebrate)\b/.test(location.search));
-const FLEE_MS = 560;
-const CHASE = false;   // tried 2026-11-22: a hunter that steps after its prey broke the player's pairs
-const FLEE_REACH = 3;
-const FLEE_WILD = 1;   // 0 = only raised animals run
-const FLEE_ON_ARRIVAL = 1;
-// Only a raised animal runs, and only from the mouth that is actually
-// going to take it next turn (pickMeal, the same choice the bite makes).
-// Animals dealt from the hand are wild and unbothered: they stay, and
-// stay the food the hungry eat first (rules 19), so the top of the chain
-// is not starved by this. Nobody hungry ever moves.
-// A meat-eater that has just arrived (placed, or the top of a chain)
-// startles the animals it eats that stand beside it, hungry or not.
-function fleeTargets(scarers) {
-  const out = [];
-  for (const p of scarers || []) {
-    const m = state.cells[p];
-    if (!m || !isAnimal(m.kind) || bigSide(m.kind) > 1) continue;
-    for (const n of neighbours(p)) {
-      const t = state.cells[n];
-      if (t && isAnimal(t.kind) && bigSide(t.kind) === 1 && ANIMALS[m.kind].diet.indexOf(t.kind) >= 0) out.push({ at: n, by: p });
-    }
-  }
-  for (let i = 0; i < CELLS; i++) {
-    const m = state.cells[i];
-    if (!m || !isAnimal(m.kind) || isShadow(state.cells, i)) continue;
-    if (m.clock + 1 < ANIMALS[m.kind].eatAt) continue;
-    const meal = pickMeal(i, ANIMALS[m.kind]);
-    if (!meal) continue;
-    const t = state.cells[meal.at];
-    if (t && isAnimal(t.kind) && (FLEE_WILD || isRaised(t)) && bigSide(t.kind) === 1) out.push({ at: meal.at, by: i });
-  }
-  return out;
-}
-function fleeFromDanger(scarers) {
-  if (!FLEE) return [];
-  if (!FLEE_ON_ARRIVAL) scarers = [];
-  const hops = [], tried = new Set();
-  for (let pass = 0; pass < CELLS; pass++) {
-    const target = fleeTargets(scarers).find(function (t) { return !tried.has(state.cells[t.at]); });
-    if (!target) break;
-    const i = target.at, by = target.by;
-    const c = state.cells[i];
-    tried.add(c);
-    const open = neighbours(i).filter(function (n) { return !state.cells[n]; });
-    const safe = open.filter(function (n) {
-      state.cells[i] = null; state.cells[n] = c;
-      const hit = inReach().has(n) || neighbours(n).indexOf(by) >= 0;
-      state.cells[n] = null; state.cells[i] = c;
-      return !hit;
-    });
-    const pool = c.caught === state.ticks ? [] : (safe.length ? safe : open);
-    const touchesFriend = function (n) {
-      return neighbours(n).some(function (m) { return m !== i && state.cells[m] && state.cells[m].kind === c.kind; });
-    };
-    let friends = pool.filter(touchesFriend);
-    // Nobody of its kind next door: it bounds further, up to FLEE_REACH
-    // squares, to land beside one -- the jump that turns a rescue into a
-    // merge. Only to a square no hungry mouth will take.
-    if (!friends.length && FLEE_REACH > 1 && c.caught !== state.ticks) {
-      const r0 = (i / SIZE) | 0, c0 = i % SIZE;
-      const far = [];
-      for (let n = 0; n < CELLS; n++) {
-        if (state.cells[n] || n === i) continue;
-        const d = Math.abs(((n / SIZE) | 0) - r0) + Math.abs(n % SIZE - c0);
-        if (d > FLEE_REACH || !touchesFriend(n)) continue;
-        state.cells[i] = null; state.cells[n] = c;
-        const hit = inReach().has(n) || neighbours(n).indexOf(by) >= 0;
-        state.cells[n] = null; state.cells[i] = c;
-        if (!hit) far.push({ n: n, d: d });
-      }
-      if (far.length) {
-        const best = Math.min.apply(null, far.map(function (f) { return f.d; }));
-        friends = far.filter(function (f) { return f.d === best; }).map(function (f) { return f.n; });
-      }
-    }
-    if (!pool.length && !friends.length) { hops.push({ from: i, to: i, by: by, kind: c.kind, stuck: true, grew: [] }); continue; }
-    const pick = friends.length ? friends : pool;
-    const to = pick[Math.floor(gameRandom() * pick.length)];
-    state.cells[i] = null; state.cells[to] = c;
-    const grew = growFrom(to);
-    const end = grew.length ? grew[grew.length - 1].at : to;
-    hops.push({ from: i, to: to, by: by, kind: c.kind, grew: grew, end: end, chase: null });
-  }
-  // Everyone has run; now each hungry mouth that lost its meal takes one
-  // step after one of them: into a free square of its own that touches
-  // where the prey ended up (the square the prey left, if that one does).
-  // Caught prey freezes and is eaten on the next tick, before it can run.
-  const chased = new Set();
-  if (CHASE) for (const h of hops) {
-    if (h.stuck || h.by == null || chased.has(h.by)) continue;
-    const hunter = state.cells[h.by], prey = state.cells[h.end];
-    if (!hunter || !prey || bigSide(hunter.kind) > 1 || ANIMALS[hunter.kind].diet.indexOf(prey.kind) < 0) continue;
-    if (neighbours(h.by).indexOf(h.end) >= 0) continue;
-    const steps = neighbours(h.by).filter(function (n) { return !state.cells[n] && neighbours(n).indexOf(h.end) >= 0; });
-    if (!steps.length) continue;
-    const step = steps.indexOf(h.from) >= 0 ? h.from : steps[0];
-    state.cells[h.by] = null;
-    state.cells[step] = hunter;
-    prey.caught = state.ticks;
-    chased.add(h.by);
-    h.chase = { from: h.by, to: step, kind: hunter.kind, prey: h.end, preyKind: prey.kind };
-  }
-  return hops;
-}
-
-// The hop, told as a little story: it notices (a jolt and a "!"), the
-// mouth beside it snaps at it, it crouches, turns to face where it is
-// going and jumps in an arc, kicking up dust, then lands with a squash.
-// The board underneath is already final; the squares involved are kept
-// blank until the runner has left / arrived so nothing is seen twice.
-const HOP = { notice: 420, crouch: 150, air: 430, land: 260 };
-function fleeSpark(cls, x, y, life) {
-  const n = document.createElement('span');
-  n.className = cls;
-  n.style.left = x + 'px';
-  n.style.top = y + 'px';
-  fxAdd(n, life);
-  return n;
-}
-function fleeStandIn(at, kind, panic, fed) {
-  const p = fxAt(at);
-  if (!p) return null;
-  const n = document.createElement('span');
-  n.className = 'flee-runner';
-  n.style.left = p.x + 'px';
-  n.style.top = p.y + 'px';
-  n.style.width = (p.w * 0.92) + 'px';
-  n.style.height = (p.h * 0.86) + 'px';
-  const body = document.createElement('span');
-  body.className = 'flee-body';
-  n.appendChild(body);
-  paintTile(body, kind, fed == null ? 1 : fed, panic);
-  fxAdd(n, 8000);
-  return n;
-}
-function playHops(hops, wait) {
-  if (!hops.length || !el.fx) return;
-  const still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const ran = hops.filter(function (h) { return !h.stuck; });
-  const lucky = ran.filter(function (h) { return h.grew.length; });
-  const stuck = hops.filter(function (h) { return h.stuck; });
-  // blank the squares right away, before the first frame shows them
-  for (const h of ran) {
-    if (cellNodes[h.end]) cellNodes[h.end].classList.add('cell--arriving');
-    if (cellNodes[h.from]) cellNodes[h.from].classList.add('cell--leaving');
-    // it is still standing there until its own turn to run, and so is
-    // the friend it will land beside
-    h.hold = fleeStandIn(h.from, h.kind, true);
-    if (h.chase) {
-      if (cellNodes[h.chase.to]) cellNodes[h.chase.to].classList.add('cell--arriving');
-      if (cellNodes[h.chase.from]) cellNodes[h.chase.from].classList.add('cell--leaving');
-      h.hunterHold = fleeStandIn(h.chase.from, h.chase.kind, false, 0.1);
-    }
-    // every tile a landing chain will swallow stays visible until its rung
-    h.partners = h.grew.map(function (step, n) {
-      const mine = n ? h.grew[n - 1].at : h.to;
-      return step.from.filter(function (g) { return g !== mine; })
-        .map(function (g) { return fleeStandIn(g, step.was, false); });
-    });
-  }
-  // a mouth that moves to chase is the same mouth every hop snaps from
-  const holdAt = {};
-  for (const h of ran) if (h.chase) holdAt[h.chase.from] = h.hunterHold;
-  for (const h of hops) if (!h.hunterHold && h.by != null && holdAt[h.by]) h.hunterHold = holdAt[h.by];
-  hops.forEach(function (h, k) {
-    setTimeout(function () { playOneHop(h, still); }, wait + k * 380);
-  });
-  setTimeout(function () {
-    const say = [];
-    if (ran.length) say.push((ran.length > 1 ? ran.length + ' animals' : 'The ' + ran[0].kind) + ' ran from a hungry mouth!');
-    if (lucky.length) say.push('...and grew into a ' + lucky[0].grew[lucky[0].grew.length - 1].kind + ' where it landed!');
-    if (stuck.length) say.push('The ' + stuck[0].kind + ' has nowhere to run.');
-    if (say.length) setTicker(say.join(' '));
-  }, wait);
-}
-function playOneHop(h, still) {
-  const a = fxAt(h.from);
-  if (!a) return;
-  // "!" over its head, whether or not it can get away
-  const alert = fleeSpark('flee-alert', a.x + a.w * 0.22, a.y - a.h * 0.3, 900);
-  alert.textContent = '!';
-  const snap = function () {
-    const mouth = h.hunterHold ? h.hunterHold.querySelector('.tile-art')
-      : h.by != null && cellNodes[h.by] && cellNodes[h.by].querySelector('.tile-art');
-    const m = h.by != null && fxAt(h.by);
-    if (!mouth || !m || still) return;
-    const d = Math.hypot(a.x - m.x, a.y - m.y) || 1;
-    const ux = (a.x - m.x) / d, uy = (a.y - m.y) / d;
-    mouth.animate([
-      { transform: 'translate(0,0)' },
-      { transform: 'translate(' + (ux * m.w * 0.22) + 'px,' + (uy * m.h * 0.22) + 'px) scale(1.08)', offset: 0.4 },
-      { transform: 'translate(0,0)' }
-    ], { duration: 420, easing: 'cubic-bezier(.3,.9,.4,1)' });
-  };
-  setTimeout(snap, HOP.notice - 120);
-  if (h.stuck) {
-    const node = cellNodes[h.from];
-    if (node) { node.classList.remove('cell--shiver'); void node.offsetWidth; node.classList.add('cell--shiver'); }
-    return;
-  }
-  const b = fxAt(h.to);
-  if (!b) return;
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const runner = document.createElement('span');
-  runner.className = 'flee-runner';
-  runner.style.left = a.x + 'px';
-  runner.style.top = a.y + 'px';
-  runner.style.width = (a.w * 0.92) + 'px';
-  runner.style.height = (a.h * 0.86) + 'px';
-  const body = document.createElement('span');
-  body.className = 'flee-body';
-  runner.appendChild(body);
-  paintTile(body, h.kind, 1, true);
-  if (h.hold) h.hold.remove();
-  const total = HOP.notice + HOP.crouch + HOP.air + HOP.land;
-  fxAdd(runner, total + 40);
-  const free = function () {
-    if (cellNodes[h.from]) cellNodes[h.from].classList.remove('cell--leaving');
-  };
-  const arrive = function () {
-    if (!h.grew.length) {
-      if (cellNodes[h.end]) cellNodes[h.end].classList.remove('cell--arriving');
-      return;
-    }
-    // the landing sets off a chain: play it rung by rung, like a placed one
-    if (window.BioAudio) window.BioAudio.effect('merge', h.grew.length);
-    h.grew.forEach(function (step, n) {
-      setTimeout(function () {
-        for (const p of h.partners[n] || []) if (p) p.remove();
-        for (const g of step.from) if (g !== step.at) ghostInto(g, step.at, step.was);
-        ringAt(step.at, n + 1);
-        leapOut(step.at, step.kind, n + 1);
-        if (n >= 2) chainSparkles(step.at, n + 1, n === h.grew.length - 1);
-        if (n > 0) showChain(n + 1, n === h.grew.length - 1);
-        if (n === h.grew.length - 1 && cellNodes[h.end]) cellNodes[h.end].classList.remove('cell--arriving');
-      }, n * CHAIN_STEP_MS);
-    });
-  };
-  if (still) {
-    setTimeout(function () { free(); runner.remove(); arrive(); }, HOP.notice);
-    return;
-  }
-  // face the way it runs (the art faces right)
-  if (dx < -1) body.style.transform = 'scaleX(-1)';
-  const T = function (x, y, sx, sy) {
-    return 'translate(calc(-50% + ' + x + 'px), calc(-50% + ' + y + 'px)) scale(' + sx + ',' + sy + ')';
-  };
-  const lift = -(a.h * 0.55 + Math.hypot(dx, dy) * 0.18);
-  const t1 = HOP.notice / total, t2 = (HOP.notice + HOP.crouch) / total, t3 = (HOP.notice + HOP.crouch + HOP.air) / total;
-  runner.animate([
-    { transform: T(0, 0, 1, 1), offset: 0 },
-    { transform: T(-3, 0, 1, 1), offset: t1 * 0.2 },
-    { transform: T(3, 0, 1, 1), offset: t1 * 0.4 },
-    { transform: T(-2, 0, 1, 1), offset: t1 * 0.6 },
-    { transform: T(0, 0, 1, 1), offset: t1 },
-    { transform: T(0, a.h * 0.06, 1.14, 0.8), offset: t2, easing: 'cubic-bezier(.2,.6,.4,1)' },
-    { transform: T(dx * 0.5, dy * 0.5 + lift, 0.9, 1.14), offset: t2 + (t3 - t2) * 0.5, easing: 'cubic-bezier(.6,0,.8,.6)' },
-    { transform: T(dx, dy + b.h * 0.05, 1.18, 0.8), offset: t3 },
-    { transform: T(dx, dy - b.h * 0.04, 0.96, 1.06), offset: t3 + (1 - t3) * 0.55 },
-    { transform: T(dx, dy, 1, 1), offset: 1 }
-  ], { duration: total, fill: 'forwards' });
-  setTimeout(function () {
-    free();
-    fleeSpark('flee-dust', a.x, a.y + a.h * 0.3, 500);
-  }, HOP.notice + HOP.crouch);
-  setTimeout(function () {
-    fleeSpark('flee-dust', b.x, b.y + b.h * 0.3, 500);
-  }, HOP.notice + HOP.crouch + HOP.air);
-  setTimeout(arrive, total);
-  if (h.chase) setTimeout(function () { playChase(h); }, total + h.grew.length * CHAIN_STEP_MS + 260);
-}
-
-function playChase(h) {
-  const c = h.chase, a = fxAt(c.from), b = fxAt(c.to), runner = h.hunterHold;
-  const done = function () {
-    if (runner) runner.remove();
-    if (cellNodes[c.from]) cellNodes[c.from].classList.remove('cell--leaving');
-    if (cellNodes[c.to]) cellNodes[c.to].classList.remove('cell--arriving');
-    // the prey it caught up with freezes
-    const p = fxAt(c.prey);
-    if (p) fleeSpark('flee-alert', p.x + p.w * 0.22, p.y - p.h * 0.3, 900).textContent = '!';
-    const node = cellNodes[c.prey];
-    if (node) { node.classList.remove('cell--shiver'); void node.offsetWidth; node.classList.add('cell--shiver'); }
-    setTicker('The ' + c.kind + ' gave chase! The ' + c.preyKind + ' is cornered.');
-  };
-  if (!a || !b || !runner) { done(); return; }
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const body = runner.querySelector('.flee-body');
-  if (body && dx < -1) body.style.transform = 'scaleX(-1)';
-  const T = function (x, y, sx, sy) {
-    return 'translate(calc(-50% + ' + x + 'px), calc(-50% + ' + y + 'px)) scale(' + sx + ',' + sy + ')';
-  };
-  const ms = 520;
-  runner.animate([
-    { transform: T(0, 0, 1, 1), offset: 0 },
-    { transform: T(-dx * 0.08, -dy * 0.08 + a.h * 0.04, 1.08, 0.9), offset: 0.28 },
-    { transform: T(dx * 0.55, dy * 0.55 - a.h * 0.16, 1.12, 0.94), offset: 0.62, easing: 'cubic-bezier(.5,0,.8,.6)' },
-    { transform: T(dx, dy + b.h * 0.04, 1.12, 0.86), offset: 0.82 },
-    { transform: T(dx, dy, 1, 1), offset: 1 }
-  ], { duration: ms, fill: 'forwards' });
-  setTimeout(function () { fleeSpark('flee-dust', a.x, a.y + a.h * 0.3, 500); }, ms * 0.3);
-  setTimeout(function () { fleeSpark('flee-dust', b.x, b.y + b.h * 0.3, 500); }, ms * 0.82);
-  setTimeout(done, ms);
 }
 
 // ---------- The world's move ----------
@@ -1929,8 +1610,6 @@ function worldTick() {
 
   const before = state.score;
   scoreMeals(meals);
-  const hops = fleeFromDanger();
-  for (const h of hops) if (h.grew.length) scoreGrowth(h.grew);
   const gained = displayScore(state.score) - displayScore(before);
   if (meals.length && window.BioAudio) window.BioAudio.effect("eat", meals.length);
   bankScore();
@@ -1943,7 +1622,6 @@ function worldTick() {
   if (stone) lost.push(stone);
   render([], meals, lost);
   setTicker(tickMessage(meals, deaths, withered, stone, gained, dealt));
-  playHops(hops, 450);
 
   // One pop per mouth, each showing that meal's own share of the turn.
   // The shares add up to `gained` exactly, so a two-meal turn reads as

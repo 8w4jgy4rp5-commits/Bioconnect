@@ -511,10 +511,10 @@ S.paused = false;
 X.ctx.worldTick();
 ok('world time advances difficulty without granting passive score', S.ticks === 25
    && X.ctx.scoreMultiplier() === 2 && S.score === 0);
-ok('scores from earlier rules use a different rules version', X.RULES_VERSION === 25);
+ok('scores from earlier rules use a different rules version', X.RULES_VERSION === 26);
 vm.runInContext('scoreStore = { get: () => ({ rules: 15, best: 999999 }) };', X.ctx);
 ok('old high-supply records cannot become the new best', X.ctx.readBest() === 0);
-vm.runInContext('scoreStore = { get: () => ({ rules: 25, best: 15000 }) };', X.ctx);
+vm.runInContext('scoreStore = { get: () => ({ rules: 26, best: 15000 }) };', X.ctx);
 ok('current-rule records still load normally', X.ctx.readBest() === 15000);
 vm.runInContext('scoreStore = null;', X.ctx);
 S.topKind = 'sprout'; S.ticks = 0;
@@ -847,40 +847,26 @@ board([[2, 2, 'tiger', starving('tiger') - 1], [3, 2, 'grass']]);
 m = X.ctx.feedEveryone();
 ok('it keeps the same hunger clock', cell(3, 2) && cell(3, 2).kind === 'grass');
 
-console.log('\nan animal in danger runs (rules 24)');
-const count = (kind) => S.cells.filter((c) => c && c.kind === kind).length;
-const near = (x, y, kind) => [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]
-  .some(([a, b]) => a >= 0 && b >= 0 && a < X.SIZE && b < X.SIZE && cell(a, b) && cell(a, b).kind === kind);
-board([[2, 2, 'wolf', starving('wolf') - 1], [3, 2, 'rabbit', 0, RAISED]]);
-X.ctx.fleeFromDanger([]);
-ok('a rabbit the starving wolf would take next turn hops away', count('rabbit') === 1 && !near(2, 2, 'rabbit'));
-ok('the wolf does not move', cell(2, 2) && cell(2, 2).kind === 'wolf');
-board([[2, 2, 'wolf', starving('wolf') - 1], [3, 2, 'rabbit', 0, RAISED], [4, 4, 'rabbit']]);
-X.ctx.fleeFromDanger([]);
-ok('it bounds to land beside another rabbit, and the two make a fox', count('rabbit') === 0 && count('fox') === 1);
-board([[0, 0, 'rabbit', 0, RAISED], [1, 0, 'wolf', starving('wolf') - 1], [0, 1, 'grass']]);
-X.ctx.fleeFromDanger([]);
-ok('boxed in, it stays put', cell(0, 0) && cell(0, 0).kind === 'rabbit');
-X.ctx.bumpClocks(); X.ctx.feedEveryone();
-ok('...and is eaten on the next tick', !cell(0, 0));
-board([[2, 2, 'wolf'], [3, 2, 'deer']]);
-X.ctx.fleeFromDanger([at(2, 2)]);
-ok('a wolf that has just arrived startles the deer beside it, hungry or not', count('deer') === 1 && !near(2, 2, 'deer'));
-board([[2, 2, 'wolf'], [3, 2, 'deer']]);
-X.ctx.fleeFromDanger([]);
-ok('a fed wolf that was already there does not', cell(3, 2) && cell(3, 2).kind === 'deer');
-board([[2, 2, 'fox', starving('fox') - 1], [3, 2, 'grass']]);
-X.ctx.fleeFromDanger([at(2, 2)]);
-ok('plants never run', cell(3, 2) && cell(3, 2).kind === 'grass');
-
 console.log('\nnothing eats the rung just below it (rules 25)');
 ok('the lion leaves the bear alone', X.ANIMALS.lion.diet.indexOf('bear') < 0);
 ok('the tiger leaves the lion alone', X.ANIMALS.tiger.diet.indexOf('lion') < 0);
 ok('the fox still eats rabbits', X.ANIMALS.fox.diet.indexOf('rabbit') >= 0);
 ok('the elephant still eats the tiger', X.ANIMALS.elephant.diet.indexOf('tiger') >= 0);
-board([[2, 2, 'tiger'], [3, 2, 'lion', 0, RAISED]]);
-X.ctx.fleeFromDanger([at(2, 2)]);
-ok('a lion beside a newly arrived tiger stays where it was put', cell(3, 2) && cell(3, 2).kind === 'lion');
+
+console.log('\nthe lion and the tiger eat rabbits (rules 26)');
+ok('nothing runs away any more', typeof X.ctx.fleeFromDanger === 'undefined');
+board([[2, 2, 'lion', starving('lion')], [1, 2, 'rabbit']]);
+X.ctx.feedEveryone();
+ok('a hungry lion eats the rabbit beside it', !cell(1, 2));
+board([[2, 2, 'tiger', starving('tiger')], [1, 2, 'rabbit']]);
+X.ctx.feedEveryone();
+ok('a hungry tiger eats the rabbit beside it', !cell(1, 2));
+board([[2, 2, 'tiger', starving('tiger')], [1, 2, 'rabbit'], [3, 2, 'grass']]);
+X.ctx.feedEveryone();
+ok('...but still takes grass first', cell(1, 2) && !cell(3, 2));
+board([[2, 2, 'wolf', starving('wolf')], [3, 2, 'rabbit', 0, RAISED]]);
+X.ctx.feedEveryone();
+ok('a rabbit beside a hungry wolf stays and is eaten', !cell(3, 2));
 
 console.log('\nthe page asks for the current files');
 ok('index.html stamps match the files (run `node stamp.js`)', !require('./stamp.js').stale());
