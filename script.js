@@ -4341,7 +4341,7 @@ const FIRST_NOTE = Object.fromEntries(LADDER.slice(2).map(function (k) {
 
 function announceFirsts(grew) {
   if (!el.fx || state.over) return;
-  let fresh = false;
+  let fresh = false, proud = false;
   for (const g of grew) {
     if (!FIRST_LINE[g.kind] || state.seen[g.kind]) continue;
     state.seen[g.kind] = true;
@@ -4350,6 +4350,7 @@ function announceFirsts(grew) {
     if (met.has(g.kind)) continue;
     met.add(g.kind);
     fresh = true;
+    if (g.kind === 'lion' || g.kind === 'tiger') proud = true;
     // The elephant gets the full-screen celebration every time instead.
     if (g.kind === 'elephant') continue;
 
@@ -4370,6 +4371,9 @@ function announceFirsts(grew) {
     fxAdd(card, g.kind === 'elephant' ? 4500 : 2200);
   }
   if (fresh) writeMet();
+  // A first lion or tiger is the best moment the game has short of an
+  // elephant. The iPhone app may ask for a rating then (website: no-op).
+  if (proud) window.BioEconomy?.happy?.(2600);
 }
 
 // ---------- The elephant celebration ----------
@@ -4516,6 +4520,7 @@ function closeCelebration(silent) {
   syncClock();
   render();
   if (el.board && el.board.focus) el.board.focus();
+  window.BioEconomy?.happy?.(900);
 }
 
 function ordinal(n) {

@@ -7,6 +7,7 @@
   },
   "devDependencies": {
     "@capacitor-community/admob": "7.2.0",
+    "@capacitor-community/in-app-review": "^7.1.0",
     "@capacitor/cli": "^7.6.10",
     "@capacitor/core": "^7.6.10",
     "@capacitor/filesystem": "^7.1.8",

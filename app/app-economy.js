@@ -26,6 +26,7 @@ window.BioEconomy = (() => {
   // Off the iPhone (the offline test), stand-ins may be given; the app never has them.
   const store = native ? bridge('NativePurchases') : window.__BIO_APP_STORE__ || null;
   const admob = native ? bridge('AdMob') : window.__BIO_APP_ADS__ || null;
+  const review = native ? bridge('InAppReview') : window.__BIO_APP_REVIEW__ || null;
 
   let wallet = load(), prices = null, busy = false, panel = null, opener = null;
   let shown = wallet.crystals, counter = 0, wasOver = false, music = null;
@@ -332,6 +333,26 @@ window.BioEconomy = (() => {
   }
 
   // After a game over, a short ad plays before the new meadow (not with No Ads).
+  // Asking for a rating. Only right after a happy moment (a first lion or
+  // tiger, an elephant), never on a game over or during the shop or an ad.
+  // Apple shows its own sheet at most three times a year and may show
+  // nothing; on top of that we ask at most three times ever, 120 days apart.
+  const REVIEW_KEY = 'bioconnect:app-review';
+  const REVIEW_GAP = 120 * 864e5;
+  let reviewTimer = 0;
+  function happy(delay = 0) {
+    if (!review || reviewTimer) return;
+    let asked = [];
+    try { asked = JSON.parse(localStorage.getItem(REVIEW_KEY) || '[]').filter(Number.isFinite); } catch {}
+    if (asked.length >= 3 || Date.now() - (asked[asked.length - 1] || 0) < REVIEW_GAP) return;
+    reviewTimer = setTimeout(() => {
+      reviewTimer = 0;
+      if (isBlocking() || game()?.summary?.().over || document.body.classList.contains('is-celebrating')) return;
+      localStorage.setItem(REVIEW_KEY, JSON.stringify(asked.concat(Date.now())));
+      review.call('requestReview').catch(() => {});
+    }, delay);
+  }
+
   async function newGame() {
     if (busy) return;
     if (game().summary().over && adsOn() && ads.ready.next) await exclusive(() => showAd('next'));
@@ -395,5 +416,5 @@ window.BioEconomy = (() => {
     checkNoAds().then(startAds);
   }
 
-  return { init, draw, isBlocking, newGame, openShop, summary: () => ({ owner: null, wallet, busy, pending: false, known: true, ads: { on: adsOn(), ready: { ...ads.ready } } }) };
+  return { init, draw, isBlocking, newGame, openShop, happy, summary: () => ({ owner: null, wallet, busy, pending: false, known: true, ads: { on: adsOn(), ready: { ...ads.ready } } }) };
 })();
